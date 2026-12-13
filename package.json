@@ -1,6 +1,6 @@
 {
   "name": "@arvinpaundra/sso-sdk",
-  "version": "0.0.0",
+  "version": "0.1.0",
   "description": "TypeScript SDK for the arvinpaundra SSO: OpenID Connect sign-in for app backends and the SSO's own JSON API.",
   "license": "MIT",
   "type": "module",

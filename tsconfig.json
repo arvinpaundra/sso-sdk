@@ -1,0 +1,23 @@
+{
+  "compilerOptions": {
+    "target": "es2023",
+    "lib": ["es2023", "dom"],
+    "module": "preserve",
+    "moduleResolution": "bundler",
+    "allowImportingTsExtensions": true,
+    "noEmit": true,
+    "strict": true,
+    "exactOptionalPropertyTypes": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitOverride": true,
+    "verbatimModuleSyntax": true,
+    "skipLibCheck": true,
+    "types": ["bun"],
+    "paths": {
+      "@arvinpaundra/sso-sdk": ["./src/index.ts"],
+      "@arvinpaundra/sso-sdk/effect": ["./src/effect.ts"],
+      "@arvinpaundra/sso-sdk/api": ["./src/api.ts"]
+    }
+  },
+  "include": ["src", "test", "scripts", "examples", "tsdown.config.ts"]
+}

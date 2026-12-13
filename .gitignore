@@ -1,0 +1,6 @@
+node_modules/
+dist/
+.contract-cache/
+*.log
+.env
+.DS_Store

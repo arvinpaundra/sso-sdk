@@ -12,6 +12,7 @@
   "files": [
     "dist",
     "README.md",
+    "llm.md",
     "CHANGELOG.md"
   ],
   "exports": {

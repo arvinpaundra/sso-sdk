@@ -12,6 +12,8 @@ the SSO's endpoints, parameters or protocol details: it calls `signIn.start`, `s
 
 It runs on Node ≥ 20, Bun, Deno and Cloudflare Workers.
 
+Coding agents: read [`llm.md`](llm.md) (also shipped at `node_modules/@arvinpaundra/sso-sdk/llm.md`) for the full usage guide.
+
 The package is published to GitHub Packages. GitHub requires a token to install from it, even when the
 package is public. Create a personal access token (classic) with the `read:packages` scope, then add an
 `.npmrc` to your app (Bun, npm, pnpm and Yarn all read it):

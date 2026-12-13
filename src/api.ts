@@ -31,6 +31,7 @@ import type {
   LinkSent,
   NotFound,
   NotSignedIn,
+  ProfileChange,
   ResetLink,
   ResetLinkExpired,
   ResetPasswordRequest,
@@ -61,6 +62,8 @@ export interface SsoApi {
   readonly signIn: (request: Loose<SignInRequest>) => Promise<SignedIn>
   /** The signed-in account. Rejects with `NotSignedIn` otherwise. */
   readonly me: () => Promise<Account>
+  /** Changes the signed-in person's name (trimmed first). Answers the account as it is now. */
+  readonly changeProfile: (request: ProfileChange) => Promise<Account>
   /** What a Google sign-in ended with (`GoogleOutcomeTag`). */
   readonly googleOutcome: (options?: GoogleOutcomeOptions) => Promise<GoogleOutcome>
   /** Creates an account and sends the confirmation link. */
@@ -86,6 +89,7 @@ export const createSsoApi = (target: SsoTarget): SsoApi => {
   return {
     signIn: (request) => run(api.signIn(defined(request) as SignInRequest)),
     me: () => run(api.me()),
+    changeProfile: (request) => run(api.changeProfile(request)),
     googleOutcome: (options) => run(api.googleOutcome(options)),
     signUp: (request) => run(api.signUp(defined(request) as SignUpRequest)),
     confirmEmail: (request) => run(api.confirmEmail(request)),
@@ -177,6 +181,7 @@ export {
   type LinkSent,
   NotFound,
   NotSignedIn,
+  type ProfileChange,
   type ResetLink,
   ResetLinkExpired,
   type ResetPasswordRequest,

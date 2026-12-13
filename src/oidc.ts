@@ -1,12 +1,15 @@
-import { Effect, Redacted } from "effect"
+import { Effect, Redacted, Schema } from "effect"
 import * as jose from "jose"
 import * as oauth from "oauth4webapi"
 import type { ResolvedConfig } from "./config.ts"
 import { type Prompt, SignInLifetimeSeconds } from "./constants.ts"
+import { ConnectedAccounts, InvalidClient as InvalidClientBody, Unexpected } from "./contract/index.ts"
 import {
   AccessDenied,
+  AccountLookupFailed,
   AuthorizationFailed,
   DiscoveryFailed,
+  InvalidClient,
   InvalidToken,
   LoginRequired,
   StateMismatch,
@@ -114,6 +117,16 @@ export interface UserInfo {
   readonly picture: string | undefined
 }
 
+/**
+ * A person who uses this app, as the SSO knows them now. Never carries an email address: the app gets
+ * that only when the person signs in to it.
+ */
+export interface ConnectedAccount {
+  readonly subject: string
+  readonly name: string
+  readonly picture: string | undefined
+}
+
 /** The OpenID Connect client, as Effects. The Promise client has the same shape. */
 export interface SsoService {
   readonly signIn: {
@@ -152,6 +165,16 @@ export interface SsoService {
     accessToken: string,
     expectedSubject?: string
   ) => Effect.Effect<UserInfo, DiscoveryFailed | UserInfoFailed>
+  readonly accounts: {
+    /**
+     * The current name and picture of people who use this app, by subject. Only accounts that signed
+     * in to this app and are still linked to it come back; any other subject is left out, without a
+     * reason. Duplicates are sent once, and any number of subjects is split into requests of 200.
+     */
+    readonly lookup: (
+      subjects: Iterable<string>
+    ) => Effect.Effect<ReadonlyArray<ConnectedAccount>, InvalidClient | AccountLookupFailed>
+  }
   readonly transaction: {
     /** Encrypts a transaction into a cookie-safe string. Needs `transactionSecret`. */
     readonly seal: (transaction: Transaction) => Effect.Effect<string, TransactionInvalid>
@@ -172,6 +195,19 @@ const loginRequiredErrors = new Set([
   "consent_required",
   "account_selection_required"
 ])
+
+/** The most subjects the SSO takes in one lookup. */
+const lookupBatchSize = 200
+
+/** `application/x-www-form-urlencoded`, as RFC 6749 §2.3.1 encodes the parts of `client_secret_basic`. */
+const formUrlEncode = (value: string) =>
+  encodeURIComponent(value).replace(/[-_.!~*'()]|%20/g, (part) =>
+    part === "%20" ? "+" : `%${part.charCodeAt(0).toString(16).toUpperCase()}`
+  )
+
+const decodeAccounts = Schema.decodeUnknownOption(ConnectedAccounts)
+const decodeInvalidClient = Schema.decodeUnknownOption(InvalidClientBody)
+const decodeUnexpected = Schema.decodeUnknownOption(Unexpected)
 
 const optionalString = (value: unknown) => (typeof value === "string" ? value : undefined)
 const optionalBoolean = (value: unknown) => (typeof value === "boolean" ? value : undefined)
@@ -548,12 +584,78 @@ export const makeSso = (config: ResolvedConfig): SsoService => {
       )
     )
 
+  const basicAuth = `Basic ${btoa(
+    `${formUrlEncode(config.clientId)}:${formUrlEncode(Redacted.value(config.clientSecret))}`
+  )}`
+  const lookupUrl = `${config.issuer.href.replace(/\/$/, "")}/api/accounts/lookup`
+
+  const lookupBatch = (subjects: ReadonlyArray<string>) =>
+    Effect.tryPromise({
+      try: async (signal) => {
+        const response = await config.fetch(lookupUrl, {
+          method: "POST",
+          headers: { authorization: basicAuth, "content-type": "application/json", accept: "application/json" },
+          body: JSON.stringify({ subjects }),
+          signal: AbortSignal.any([signal, AbortSignal.timeout(config.timeout)])
+        })
+        const body: unknown = await response.json().catch(() => undefined)
+        return { status: response.status, body }
+      },
+      catch: (cause) => new AccountLookupFailed({ message: `the SSO could not be reached: ${messageOf(cause)}` })
+    }).pipe(
+      Effect.flatMap(
+        ({ status, body }): Effect.Effect<ConnectedAccounts["accounts"], InvalidClient | AccountLookupFailed> => {
+          if (status === 200) {
+            const answer = decodeAccounts(body)
+            return answer._tag === "Some"
+              ? Effect.succeed(answer.value.accounts)
+              : Effect.fail(new AccountLookupFailed({ message: "the SSO answered off-contract", status }))
+          }
+          if (status === 401) {
+            const error = decodeInvalidClient(body)
+            return Effect.fail(
+              new InvalidClient({
+                message: error._tag === "Some" ? error.value.message : "the SSO refused the client credentials"
+              })
+            )
+          }
+          const error = decodeUnexpected(body)
+          return Effect.fail(
+            error._tag === "Some"
+              ? new AccountLookupFailed({ message: error.value.message, status, reference: error.value.reference })
+              : new AccountLookupFailed({ message: `the SSO answered ${status}`, status })
+          )
+        }
+      )
+    )
+
+  const lookupAccounts = (subjects: Iterable<string>) =>
+    Effect.suspend(() => {
+      const unique = [...new Set(subjects)].filter((subject) => typeof subject === "string" && subject !== "")
+      const batches: Array<ReadonlyArray<string>> = []
+      for (let i = 0; i < unique.length; i += lookupBatchSize) {
+        batches.push(unique.slice(i, i + lookupBatchSize))
+      }
+      return Effect.forEach(batches, lookupBatch, { concurrency: 4 })
+    }).pipe(
+      Effect.map((answers) =>
+        answers.flat().map(
+          (account): ConnectedAccount => ({
+            subject: account.subject,
+            name: account.name,
+            picture: account.pictureUrl ?? undefined
+          })
+        )
+      )
+    )
+
   return {
     signIn: { start, complete },
     signOut: { url: signOutUrl },
     backchannel: { verify: verifyLogoutToken, verifyRequest: verifyLogoutRequest },
     accessToken: { verify: verifyAccessToken },
     userInfo,
+    accounts: { lookup: lookupAccounts },
     transaction: { seal, unseal }
   }
 }

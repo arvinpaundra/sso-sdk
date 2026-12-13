@@ -19,6 +19,7 @@ import { run } from "./internal/run.ts"
 import {
   type AccessTokenClaims,
   type CompleteSignInOptions,
+  type ConnectedAccount,
   type LogoutNotice,
   makeSso,
   type Session,
@@ -53,6 +54,13 @@ export interface SsoClient {
   }
   /** The person's profile from the SSO's `/userinfo`. */
   readonly userInfo: (accessToken: string, expectedSubject?: string) => Promise<UserInfo>
+  readonly accounts: {
+    /**
+     * The current name and picture of people who use this app, by subject, from your server. Only
+     * accounts linked to this app come back; others are left out without a reason. Never an email.
+     */
+    readonly lookup: (subjects: Iterable<string>) => Promise<ReadonlyArray<ConnectedAccount>>
+  }
   readonly transaction: {
     /** Encrypts a transaction into a cookie-safe string (needs `transactionSecret`). */
     readonly seal: (transaction: Transaction) => Promise<string>
@@ -80,6 +88,9 @@ export const createSsoClient = (config: SsoClientConfig): SsoClient => {
       verify: (token, options) => run(sso.accessToken.verify(token, options))
     },
     userInfo: (accessToken, expectedSubject) => run(sso.userInfo(accessToken, expectedSubject)),
+    accounts: {
+      lookup: (subjects) => run(sso.accounts.lookup(subjects))
+    },
     transaction: {
       seal: (transaction) => run(sso.transaction.seal(transaction)),
       unseal: (sealed) => run(sso.transaction.unseal(sealed))
@@ -101,6 +112,7 @@ export * from "./errors.ts"
 export type {
   AccessTokenClaims,
   CompleteSignInOptions,
+  ConnectedAccount,
   LogoutNotice,
   Session,
   SignOutUrlOptions,

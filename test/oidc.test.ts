@@ -270,6 +270,81 @@ describe("tokens and profile", () => {
   })
 })
 
+describe("account lookup", () => {
+  const ada = { subject: "acc_ada", name: "Ada Lovelace", pictureUrl: "https://lh3.example.com/ada.png" }
+  const alan = { subject: "acc_alan", name: "Alan Turing", pictureUrl: null }
+
+  test("returns linked accounts, leaves the others out, and never sends an Origin", async () => {
+    const { fake, sso } = await setup()
+    fake.link(ada, alan)
+
+    const accounts = await sso.accounts.lookup(["acc_ada", "acc_unknown", "acc_alan", "acc_ada"])
+
+    expect([...accounts].sort((a, b) => a.subject.localeCompare(b.subject))).toEqual([
+      { subject: "acc_ada", name: "Ada Lovelace", picture: "https://lh3.example.com/ada.png" },
+      { subject: "acc_alan", name: "Alan Turing", picture: undefined }
+    ])
+    expect(fake.lookupBatches).toEqual([["acc_ada", "acc_unknown", "acc_alan"]])
+  })
+
+  test("an empty list sends nothing", async () => {
+    const { fake, sso } = await setup()
+
+    expect(await sso.accounts.lookup([])).toEqual([])
+    expect(fake.lookupBatches).toEqual([])
+  })
+
+  test("more than 200 subjects are split into requests of 200", async () => {
+    const { fake, sso } = await setup()
+    const subjects = Array.from({ length: 450 }, (_, i) => `acc_${i}`)
+    fake.link(
+      { subject: "acc_0", name: "First", pictureUrl: null },
+      { subject: "acc_449", name: "Last", pictureUrl: null }
+    )
+
+    const accounts = await sso.accounts.lookup(subjects)
+
+    expect(fake.lookupBatches.map((batch) => batch.length)).toEqual([200, 200, 50])
+    expect(accounts.map((account) => account.name).sort()).toEqual(["First", "Last"])
+  })
+
+  test("a wrong secret is InvalidClient", async () => {
+    const { fake, sso } = await setup()
+    fake.rotateSecret("another-secret-another-secret-0000")
+
+    expect(await rejection(sso.accounts.lookup(["acc_ada"]))).toMatchObject({ _tag: "InvalidClient" })
+  })
+
+  test("the SSO's Unexpected keeps its Reference code", async () => {
+    const { fake, sso } = await setup()
+    fake.answerLookup(500, { _tag: "Unexpected", message: "boom", reference: "REF-123" })
+
+    expect(await rejection(sso.accounts.lookup(["acc_ada"]))).toMatchObject({
+      _tag: "AccountLookupFailed",
+      status: 500,
+      reference: "REF-123"
+    })
+  })
+
+  test("an off-contract answer or an unreachable SSO is AccountLookupFailed", async () => {
+    const { fake, sso } = await setup()
+    fake.answerLookup(200, { people: [] })
+    expect(await rejection(sso.accounts.lookup(["acc_ada"]))).toMatchObject({
+      _tag: "AccountLookupFailed",
+      status: 200
+    })
+
+    const offline = createSsoClient({
+      issuer,
+      clientId,
+      clientSecret,
+      redirectUri,
+      fetch: () => Promise.reject(new TypeError("connection refused"))
+    })
+    expect(await rejection(offline.accounts.lookup(["acc_ada"]))).toMatchObject({ _tag: "AccountLookupFailed" })
+  })
+})
+
 describe("configuration", () => {
   const base = { clientId, clientSecret, redirectUri }
 
@@ -322,5 +397,21 @@ describe("Effect API", () => {
     )
 
     expect(await Effect.runPromise(program)).toBe("not signed in")
+  })
+
+  test("accounts.lookup fails with a typed InvalidClient", async () => {
+    const fake = await makeFakeSso()
+    fake.rotateSecret("another-secret-another-secret-0000")
+
+    const program = Effect.gen(function* () {
+      const sso = yield* Sso
+      return yield* sso.accounts.lookup(["acc_ada"])
+    }).pipe(
+      Effect.map((accounts) => accounts.length),
+      Effect.catchTag("InvalidClient", () => Effect.succeed(-1)),
+      Effect.provide(Sso.layer({ issuer, clientId, clientSecret, redirectUri, fetch: fake.fetch }))
+    )
+
+    expect(await Effect.runPromise(program)).toBe(-1)
   })
 })

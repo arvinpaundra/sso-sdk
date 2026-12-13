@@ -126,6 +126,7 @@ Create the client once per process and reuse it: it caches discovery and signing
 | `sso.backchannel.verifyRequest(request)` | `LogoutNotice` | `DiscoveryFailed`, `InvalidToken` |
 | `sso.accessToken.verify(tokenOrBearerHeader, { audience? })` | `AccessTokenClaims` | `DiscoveryFailed`, `InvalidToken` |
 | `sso.userInfo(accessToken, expectedSubject?)` | `UserInfo` | `DiscoveryFailed`, `UserInfoFailed` |
+| `sso.accounts.lookup(subjects)` | `ReadonlyArray<ConnectedAccount>` | `InvalidClient`, `AccountLookupFailed` |
 | `sso.transaction.seal(transaction)` | `string` | `TransactionInvalid` (also when `transactionSecret` is missing) |
 | `sso.transaction.unseal(sealed)` | `Transaction` | `TransactionInvalid` |
 
@@ -172,6 +173,29 @@ you have already processed.
 - `AccessTokenClaims`: `{ subject, clientId, scopes, expiresAt, claims }`. `audience` defaults to this
   client's id.
 - `UserInfo`: `{ subject, name, email, emailVerified, picture }`.
+
+#### `accounts.lookup`: show people who aren't signed in
+
+Use it to get the current name and picture of people who use your app, e.g. the authors of shared
+items, without keeping your own copies. It runs server-side with the client secret, and needs no one
+to be signed in.
+
+```ts
+const people = await sso.accounts.lookup(["acc_1", "acc_2"]) // any Iterable<string>
+// [{ subject: "acc_1", name: "Ada Lovelace", picture: "https://…" | undefined }, …]
+const bySubject = new Map(people.map((person) => [person.subject, person]))
+```
+
+- It returns **only** accounts that signed in to this Client and are still linked to it. Any other
+  subject is left out without a reason: never linked, unlinked, deleted, or unknown. Treat a missing
+  subject as "unknown person" and don't retry it.
+- It **never** returns an email address. Use the `Session` at sign-in for that.
+- The order is not promised. Look people up by `subject`, as above.
+- Duplicates are sent once. An empty input returns `[]` without a request. More than 200 subjects
+  are split into requests of 200 (at most 4 at a time).
+- The values are current at call time. Cache them briefly if you need to; signing in again updates them.
+
+`ConnectedAccount`: `{ subject: string, name: string, picture: string | undefined }`.
 
 ### Canonical backend: four routes
 
@@ -243,6 +267,8 @@ Every failure is an `Error` with a string `_tag`. Narrow it with `isSsoError(err
 | `TokenExchangeFailed` | `message`, `error?`, `status?` | SSO refused the code (bad secret or redirect URI, code reused) | Log it; check the configuration |
 | `InvalidToken` | `message` | Signature or claims check failed | 401 (API) or restart the sign-in |
 | `UserInfoFailed` | `message`, `status?` | `/userinfo` refused the token | Re-authenticate |
+| `InvalidClient` | `message` | `accounts.lookup`: the SSO refused the client ID or secret | Fix the configuration |
+| `AccountLookupFailed` | `message`, `status?`, `reference?` | `accounts.lookup`: SSO unreachable, off-contract answer, or a server error (`reference` is the SSO's Reference code) | Retry later; log `reference` |
 
 ## 4. SSO JSON API (SSO-host screens only): `@arvinpaundra/sso-sdk/api`
 
@@ -269,6 +295,7 @@ Optional request fields accept `undefined`, so you can pass `readLocation()` val
 |---|---|---|---|
 | `signIn` | `{ authRequestId?, email, password }` | `{ redirect }` | `InvalidCredentials`, `TooManyAttempts`, `EmailNotConfirmed` (`email`), `AuthRequestExpired` |
 | `me` | none | `{ name, email, pictureUrl: string \| null }` | `NotSignedIn` |
+| `changeProfile` | `{ name }` (trimmed by the SDK) | the updated `{ name, email, pictureUrl }` | `NotSignedIn` |
 | `googleOutcome` | `{ authRequestId? }` | `{ _tag: "Cancelled" }` \| `{ _tag: "EmailHasPassword", email }` \| `{ _tag: "EmailNotVerified", email }` | `NotFound` |
 | `signUp` | `{ authRequestId?, name, email, password }` | `{ email }` | `AccountExists` (`email`, `state`: `"password"` \| `"google"` \| `"unconfirmed"`) |
 | `confirmEmail` | `{ token }` | `{ redirect }` | `LinkExpired` (`email: string \| null`) |
@@ -368,6 +395,7 @@ includes discovery (`/.well-known/openid-configuration`), JWKS, the token endpoi
 
 ## 8. Don'ts
 
+- Don't call `/api/accounts/lookup` from a browser. It needs the client secret; use `sso.accounts.lookup` on the server.
 - Don't call `/api/*`, `/oauth/*`, `/authorize`, `/logout` or `/keys` with raw `fetch`. Use the SDK.
 - Don't use `/api` from apps on other origins. Redirect to the SSO instead.
 - Don't key users on email. Use `subject`.

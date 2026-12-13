@@ -56,6 +56,25 @@ describe("API client", () => {
     expect(fake.apiCalls[0]?.body).toEqual({ email: "a@b.co", password: "p" })
   })
 
+  test("changeProfile trims the name and PATCHes /api/me", async () => {
+    const { fake, api } = await setup()
+    fake.answerApi(200, { name: "Ada King", email: "ada@example.com", pictureUrl: null })
+
+    const account = await api.changeProfile({ name: "  Ada King  " })
+
+    expect(account).toEqual({ name: "Ada King", email: "ada@example.com", pictureUrl: null })
+    expect(fake.apiCalls).toEqual([
+      { method: "PATCH", path: "/api/me", query: new URLSearchParams(), body: { name: "Ada King" } }
+    ])
+  })
+
+  test("changeProfile refuses a blank name without sending it", async () => {
+    const { fake, api } = await setup()
+
+    await expect(api.changeProfile({ name: "   " })).rejects.toMatchObject({ _tag: "InvalidInput" })
+    expect(fake.apiCalls).toEqual([])
+  })
+
   test("an error the contract names rejects with that error", async () => {
     const { fake, api } = await setup()
     fake.answerApi(401, { _tag: "InvalidCredentials", message: "no match" })

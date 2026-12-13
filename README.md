@@ -94,6 +94,15 @@ const { sid, subject, jti } = await sso.backchannel.verifyRequest(request) // a 
 `sso.accessToken.verify(authorizationHeader)`. To read the profile, call
 `sso.userInfo(accessToken)`.
 
+**Look up people.** To show the current name and picture of people who use your app (e.g. the authors
+of shared items) when they aren't signed in, call this from your server:
+
+```ts
+const people = await sso.accounts.lookup(["acc_1", "acc_2"]) // [{ subject, name, picture }]
+```
+
+Only accounts linked to your app come back, never with an email. Others are left out without a reason.
+
 `examples/bun-server.ts` is a complete app.
 
 ### Errors
@@ -111,6 +120,8 @@ Failures reject with typed errors. Each one is an `Error` with a `_tag`:
 | `TokenExchangeFailed` | the SSO refused the code (`error`, `status`) |
 | `InvalidToken` | a token failed signature or claim checks |
 | `UserInfoFailed` | `/userinfo` refused the token |
+| `InvalidClient` | `accounts.lookup`: the SSO refused the client ID or secret |
+| `AccountLookupFailed` | `accounts.lookup`: SSO unreachable or failed (`status`, `reference`) |
 
 ```ts
 try { … } catch (error) {
@@ -134,7 +145,7 @@ const { redirect } = await api.signIn({ authRequestId, email, password })
 
 | Method | Does |
 |---|---|
-| `signIn`, `me`, `googleOutcome`, `signOut` | sign-in, the signed-in account, Google results, sign-out |
+| `signIn`, `me`, `changeProfile`, `googleOutcome`, `signOut` | sign-in, the signed-in account and its name, Google results, sign-out |
 | `signUp`, `confirmEmail`, `resendConfirmation` | create an account and confirm its email |
 | `requestPasswordReset`, `checkResetLink`, `resetPassword` | reset a password |
 

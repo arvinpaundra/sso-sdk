@@ -62,6 +62,21 @@ export class UserInfoFailed extends Schema.TaggedError<UserInfoFailed>()("UserIn
   status: Schema.optionalKey(Schema.Number)
 }) {}
 
+/** The SSO refused this client's id and secret (wrong, missing, or not a registered Client). */
+export class InvalidClient extends Schema.TaggedError<InvalidClient>()("InvalidClient", {
+  message: Schema.String
+}) {}
+
+/**
+ * An account lookup failed: the SSO could not be reached, answered off-contract, or failed itself.
+ * `reference` is the SSO's Reference code when it reported one; quote it when asking the Operator.
+ */
+export class AccountLookupFailed extends Schema.TaggedError<AccountLookupFailed>()("AccountLookupFailed", {
+  message: Schema.String,
+  status: Schema.optionalKey(Schema.Number),
+  reference: Schema.optionalKey(Schema.String)
+}) {}
+
 export type SsoError =
   | ConfigError
   | DiscoveryFailed
@@ -73,6 +88,8 @@ export type SsoError =
   | TokenExchangeFailed
   | InvalidToken
   | UserInfoFailed
+  | InvalidClient
+  | AccountLookupFailed
 
 const tags = new Set<string>([
   "ConfigError",
@@ -84,7 +101,9 @@ const tags = new Set<string>([
   "TransactionInvalid",
   "TokenExchangeFailed",
   "InvalidToken",
-  "UserInfoFailed"
+  "UserInfoFailed",
+  "InvalidClient",
+  "AccountLookupFailed"
 ])
 
 /** Narrows a caught value to an error of this client. */

@@ -50,12 +50,40 @@ export const makeFakeSso = async () => {
   const json = (body: unknown, status = 200) =>
     new Response(JSON.stringify(body), { status, headers: { "content-type": "application/json" } })
 
-  const token = async (request: Request) => {
-    // RFC 6749 §2.3.1: both halves are form-urlencoded before base64, as Go's QueryUnescape reads them.
+  // RFC 6749 §2.3.1: both halves are form-urlencoded before base64, as Go's QueryUnescape reads them.
+  const authenticates = (request: Request) => {
     const [id, password] = atob((request.headers.get("authorization") ?? "").replace(/^Basic /, ""))
       .split(":")
       .map((part) => decodeURIComponent(part.replaceAll("+", " ")))
-    if (id !== clientId || password !== secret) {
+    return id === clientId && password === secret
+  }
+
+  /** Accounts linked to this Client, as `/api/accounts/lookup` answers them. */
+  const linked = new Map<string, { subject: string; name: string; pictureUrl: string | null }>()
+  const lookupBatches: Array<ReadonlyArray<string>> = []
+  let lookupAnswer: { status: number; body: unknown } | undefined
+
+  const lookup = async (request: Request) => {
+    if (lookupAnswer !== undefined) {
+      return json(lookupAnswer.body, lookupAnswer.status)
+    }
+    if (request.headers.has("origin") || !authenticates(request)) {
+      return json({ _tag: "InvalidClient", message: "client authentication failed" }, 401)
+    }
+    const { subjects } = (await request.json()) as { subjects: Array<string> }
+    if (!Array.isArray(subjects) || subjects.length < 1 || subjects.length > 200) {
+      return new Response(null, { status: 400 })
+    }
+    lookupBatches.push(subjects)
+    const accounts = [...new Set(subjects)].flatMap((subject) => {
+      const account = linked.get(subject)
+      return account === undefined ? [] : [account]
+    })
+    return json({ accounts })
+  }
+
+  const token = async (request: Request) => {
+    if (!authenticates(request)) {
       return json({ error: "invalid_client", error_description: "client authentication failed" }, 401)
     }
 
@@ -118,6 +146,10 @@ export const makeFakeSso = async () => {
           : new Response(null, { status: 401, headers: { "www-authenticate": 'Bearer error="invalid_token"' } })
     }
 
+    if (url.pathname === "/api/accounts/lookup" && request.method === "POST") {
+      return lookup(request)
+    }
+
     if (url.pathname.startsWith("/api/")) {
       const text = await request.text()
       apiCalls.push({
@@ -135,6 +167,18 @@ export const makeFakeSso = async () => {
   return {
     fetch,
     apiCalls,
+    /** Links accounts to this Client, for `/api/accounts/lookup`. */
+    link: (...accounts: Array<{ subject: string; name: string; pictureUrl: string | null }>) => {
+      for (const account of accounts) {
+        linked.set(account.subject, account)
+      }
+    },
+    /** The subjects of each lookup request that got through. */
+    lookupBatches,
+    /** Every later lookup answers this instead. */
+    answerLookup: (status: number, body: unknown) => {
+      lookupAnswer = { status, body }
+    },
     /** The next `/api` answer. */
     answerApi: (status: number, body: unknown) => {
       apiAnswer = { status, body }

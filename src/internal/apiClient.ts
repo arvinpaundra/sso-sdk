@@ -15,6 +15,7 @@ import {
   type LinkSent,
   type NotFound,
   type NotSignedIn,
+  ProfileChange,
   type ResetLink,
   type ResetLinkExpired,
   ResetPasswordRequest,
@@ -55,6 +56,8 @@ export interface SsoApiService {
     InvalidCredentials | TooManyAttempts | EmailNotConfirmed | AuthRequestExpired | InvalidInput | Unexpected
   >
   readonly me: () => Effect.Effect<Account, NotSignedIn | Unexpected>
+  /** Changes the signed-in person's name (trimmed first) and answers the account as it is now. */
+  readonly changeProfile: (request: ProfileChange) => Effect.Effect<Account, NotSignedIn | InvalidInput | Unexpected>
   readonly googleOutcome: (
     options?: GoogleOutcomeOptions
   ) => Effect.Effect<GoogleOutcome, NotFound | InvalidInput | Unexpected>
@@ -100,6 +103,11 @@ const make = (target: ResolvedTarget) =>
           Effect.flatMap((payload) => unexpectedUnlessNamed(client.signIn.signIn({ payload })))
         ),
       me: () => unexpectedUnlessNamed(client.signIn.me()),
+      changeProfile: (request) =>
+        validate(ProfileChange, {
+          ...request,
+          name: typeof request.name === "string" ? request.name.trim() : request.name
+        }).pipe(Effect.flatMap((payload) => unexpectedUnlessNamed(client.profile.changeProfile({ payload })))),
       googleOutcome: (options = {}) =>
         options.authRequestId === undefined || options.authRequestId === ""
           ? unexpectedUnlessNamed(client.signIn.googleOutcome({ query: {} }))

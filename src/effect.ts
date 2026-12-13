@@ -50,6 +50,7 @@ export {
 export type {
   AccessTokenClaims,
   CompleteSignInOptions,
+  ConnectedAccount,
   LogoutNotice,
   Session,
   SignOutUrlOptions,
